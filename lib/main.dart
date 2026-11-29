@@ -27,14 +27,15 @@ void main() async {
   );
 
   audioHandler = await AudioService.init(
-    builder: () => PlayMusicAudioHandler(),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.frizzymagma.play_music.channel.audio',
-      androidNotificationChannelName: 'Play Music Playback',
-      androidNotificationOngoing: true,
-      androidStopForegroundOnPause: false,
-    ),
-  );
+  builder: () => PlayMusicAudioHandler(),
+  config: AudioServiceConfig(
+    androidNotificationChannelId: 'com.frizzymagma.play_music.channel.audio',
+    androidNotificationChannelName: 'Play Music Playback',
+    androidNotificationOngoing: true,
+    androidStopForegroundOnPause: false,
+  ),
+);
+
 
   runApp(const MaterialApp(
     debugShowCheckedModeBanner: false,
