@@ -157,11 +157,11 @@ class PlayMusicAudioHandler extends BaseAudioHandler {
     if (currentIndex >= songs.length) currentIndex = 0;
     onStateChanged?.call();
 
-    await Permission.notification.request();
     if (Platform.isAndroid) {
       var status = await Permission.audio.request();
       if (!status.isGranted) status = await Permission.storage.request();
       if (!status.isGranted) {
+        await Permission.notification.request();
         throw StateError('Grant audio access to scan songs on this device.');
       }
 
@@ -177,10 +177,15 @@ class PlayMusicAudioHandler extends BaseAudioHandler {
             songs.any((song) => song['file'] == path)) {
           continue;
         }
+        final title = (item['title'] as String?)?.trim();
+        final artist = (item['artist'] as String?)?.trim();
+        final album = (item['album'] as String?)?.trim();
         songs.add({
-          'title': item['title'] as String? ?? File(path).uri.pathSegments.last,
-          'artist': item['artist'] as String? ?? 'Device Storage',
-          'genre': item['album'] as String? ?? 'Saved Local Audio',
+          'title': title == null || title.isEmpty
+              ? File(path).uri.pathSegments.last
+              : title,
+          'artist': artist == null || artist.isEmpty ? 'Device Storage' : artist,
+          'genre': album == null || album.isEmpty ? 'Saved Local Audio' : album,
           'file': path,
           'source': 'device',
         });
@@ -188,6 +193,7 @@ class PlayMusicAudioHandler extends BaseAudioHandler {
       await saveLocalSongs();
       onStateChanged?.call();
     }
+    await Permission.notification.request();
   }
   Future<void> saveLocalSongs() async {
     final prefs = await SharedPreferences.getInstance();
@@ -573,7 +579,13 @@ class _MusicPlayerAppState extends State<MusicPlayerApp> {
             final alreadyAdded = audioHandler.songs.any((s) => s['file'] == picked.path);
             if (!alreadyAdded) {
               audioHandler.songs.add({
-                'title': picked.name.replaceAll(RegExp(r'\.(mp3|m4a|wav|ogg)$', caseSensitive: false), ''),
+                'title': picked.name.replaceAll(
+                  RegExp(
+                    r'\.(mp3|m4a|wav|aac|ogg)$',
+                    caseSensitive: false,
+                  ),
+                  '',
+                ),
                 'artist': 'Device Storage',
                 'genre': 'Saved Local Audio',
                 'file': picked.path!,
