@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,6 +12,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 late PlayMusicAudioHandler audioHandler;
+const _audioLibraryChannel = MethodChannel('com.frizzymagma.play_music/audio_library');
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,15 +32,60 @@ void main() async {
       androidNotificationChannelId: 'com.frizzymagma.play_music.channel.audio',
       androidNotificationChannelName: 'Play Music Playback',
       androidNotificationOngoing: true,
-      androidStopForegroundOnPause: true,
+      androidStopForegroundOnPause: false,
     ),
   );
 
   runApp(const MaterialApp(
     debugShowCheckedModeBanner: false,
     title: 'Play Music',
-    home: AuthGate(),
+    home: LaunchSplash(),
   ));
+}
+
+class LaunchSplash extends StatefulWidget {
+  const LaunchSplash({super.key});
+
+  @override
+  State<LaunchSplash> createState() => _LaunchSplashState();
+}
+
+class _LaunchSplashState extends State<LaunchSplash> {
+  bool _showAuth = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.delayed(const Duration(milliseconds: 1800), () {
+      if (mounted) setState(() => _showAuth = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_showAuth) return const AuthGate();
+    return Scaffold(
+      body: EpoxyBackground(
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.music_note_rounded, size: 78, color: Colors.white),
+              const SizedBox(height: 10),
+              const Text(
+                'Play Music',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 30,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class AuthGate extends StatelessWidget {
@@ -61,32 +108,31 @@ class PlayMusicAudioHandler extends BaseAudioHandler {
   final AudioPlayer player = AudioPlayer();
   bool isShuffle = false;
   int currentIndex = 0;
+  static const String albumName = 'Dhurandhar 1 Songs';
+  static const String albumArt = 'assets/Dhurander.jpg';
 
   final List<Map<String, String>> builtInSongs = [
-    {
-      'title': 'Shri Durga Mahatmyam (Devi Mahatmyam)',
-      'artist': 'Traditional Sanskrit Recitation',
-      'genre': 'Navratri & Devotional Prayer',
-      'file': 'devi_mahatmyam.mp3',
-      'image': 'assets/diya.jpg',
+    'Dhurandhar - Title Track.mp3',
+    'Ez-Ez.mp3',
+    'Ishq Jalakar - Karvaan.mp3',
+    'Lutt Le Gaya.mp3',
+    'Move - Yeh Ishq Ishq.mp3',
+    'Naal Nachna.mp3',
+    'Ramba Ho.mp3',
+    'Run Down The City - Monica.mp3',
+    'Shararat.mp3',
+    'Teri Ni Kararan.mp3',
+  ].map((file) {
+    final title = file.replaceFirst(RegExp(r'\.mp3$', caseSensitive: false), '');
+    return {
+      'title': title,
+      'artist': 'Dhurandhar',
+      'genre': albumName,
+      'file': file,
+      'image': albumArt,
       'source': 'asset',
-    },
-    {
-      'title': 'Bharat Mata Namo Daya (Swatantra Janani)',
-      'artist': 'Traditional Indian Vocal',
-      'genre': 'Patriotic & Devotional Hymn',
-      'file': 'folk_1.mp3',
-      'image': 'assets/folk_devotional.jpg',
-      'source': 'asset',
-    },
-    {
-      'title': 'Soye Hue Hain Chand Aur Taare',
-      'artist': 'Traditional Indian Folk',
-      'genre': 'Classic Indian Folk',
-      'file': 'folk_2.mp3',
-      'source': 'asset',
-    },
-  ];
+    };
+  }).toList();
 
   List<Map<String, String>> songs = [];
   List<String> hiddenPaths = [];
@@ -108,59 +154,39 @@ class PlayMusicAudioHandler extends BaseAudioHandler {
         .toList();
 
     songs = [...builtInSongs, ...loadedLocal];
+    if (currentIndex >= songs.length) currentIndex = 0;
     onStateChanged?.call();
 
     await Permission.notification.request();
-    var status = await Permission.storage.request();
-    if (!status.isGranted) {
-      status = await Permission.audio.request();
-    }
+    if (Platform.isAndroid) {
+      var status = await Permission.audio.request();
+      if (!status.isGranted) status = await Permission.storage.request();
+      if (!status.isGranted) {
+        throw StateError('Grant audio access to scan songs on this device.');
+      }
 
-    if (status.isGranted && Platform.isAndroid) {
-      final foldersToScan = [
-        Directory('/storage/emulated/0/Music'),
-        Directory('/storage/emulated/0/Download'),
-        Directory('/storage/emulated/0/Audio'),
-        Directory('/storage/emulated/0/Recordings'),
-      ];
-
-      bool foundNew = false;
-      for (final dir in foldersToScan) {
-        if (await dir.exists()) {
-          try {
-            await for (final entity in dir.list(recursive: true, followLinks: false)) {
-              if (entity is File) {
-                final lower = entity.path.toLowerCase();
-                if (lower.endsWith('.mp3') ||
-                    lower.endsWith('.m4a') ||
-                    lower.endsWith('.wav') ||
-                    lower.endsWith('.ogg')) {
-                  final alreadyInList = songs.any((s) => s['file'] == entity.path);
-                  final isHidden = hiddenPaths.contains(entity.path);
-                  if (!alreadyInList && !isHidden) {
-                    final rawName = entity.uri.pathSegments.last;
-                    final cleanName = rawName.replaceAll(
-                        RegExp(r'\.(mp3|m4a|wav|ogg)$', caseSensitive: false), '');
-                    songs.add({
-                      'title': cleanName,
-                      'artist': 'Device Storage',
-                      'genre': 'Saved Local Audio',
-                      'file': entity.path,
-                      'source': 'device',
-                    });
-                    foundNew = true;
-                  }
-                }
-              }
-            }
-          } catch (_) {}
+      final mediaStoreSongs =
+          await _audioLibraryChannel.invokeListMethod<Map<Object?, Object?>>(
+                'scanAudio',
+              ) ??
+              const [];
+      for (final item in mediaStoreSongs) {
+        final path = item['file'] as String?;
+        if (path == null ||
+            hiddenPaths.contains(path) ||
+            songs.any((song) => song['file'] == path)) {
+          continue;
         }
+        songs.add({
+          'title': item['title'] as String? ?? File(path).uri.pathSegments.last,
+          'artist': item['artist'] as String? ?? 'Device Storage',
+          'genre': item['album'] as String? ?? 'Saved Local Audio',
+          'file': path,
+          'source': 'device',
+        });
       }
-
-      if (foundNew) {
-        await saveLocalSongs();
-        onStateChanged?.call();
-      }
+      await saveLocalSongs();
+      onStateChanged?.call();
     }
   }
   Future<void> saveLocalSongs() async {
@@ -395,6 +421,8 @@ class MusicPlayerApp extends StatefulWidget {
 
 class _MusicPlayerAppState extends State<MusicPlayerApp> {
   String selectedCategory = 'Music Library';
+  String? selectedPlaylistName;
+  Map<String, List<String>> playlists = {};
 
   @override
   void initState() {
@@ -402,7 +430,132 @@ class _MusicPlayerAppState extends State<MusicPlayerApp> {
     audioHandler.onStateChanged = () {
       if (mounted) setState(() {});
     };
-    audioHandler.loadAndScanStorageSongs();
+    _loadPlaylists();
+    _scanStorage();
+  }
+
+  Future<void> _loadPlaylists() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedPlaylists = prefs.getString('custom_playlists');
+    if (savedPlaylists == null) return;
+    final decoded = jsonDecode(savedPlaylists) as Map<String, dynamic>;
+    if (!mounted) return;
+    setState(() {
+      playlists = decoded.map(
+        (name, files) => MapEntry(name, List<String>.from(files as List)),
+      );
+    });
+  }
+
+  Future<void> _savePlaylists() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('custom_playlists', jsonEncode(playlists));
+  }
+
+  Future<String?> _showCreatePlaylistDialog() async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Create playlist'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(hintText: 'Playlist name'),
+          onSubmitted: (value) => Navigator.pop(context, value.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.isEmpty) return null;
+    if (playlists.keys.any((existing) => existing.toLowerCase() == name.toLowerCase())) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('A playlist with that name already exists.')),
+        );
+      }
+      return null;
+    }
+    playlists[name] = [];
+    await _savePlaylists();
+    if (mounted) setState(() {});
+    return name;
+  }
+
+  Future<void> _addSongToPlaylist(Map<String, String> song) async {
+    String? playlistName;
+    if (playlists.isEmpty) {
+      playlistName = await _showCreatePlaylistDialog();
+    } else {
+      final selection = await showDialog<String>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Add to Playlist'),
+          children: [
+            ...playlists.keys.map(
+              (name) => SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, name),
+                child: Text(name),
+              ),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, '__create__'),
+              child: const Row(
+                children: [
+                  Icon(Icons.add_rounded, color: Color(0xFFFF7A00)),
+                  SizedBox(width: 8),
+                  Text('Create playlist'),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+      playlistName = selection == '__create__'
+          ? await _showCreatePlaylistDialog()
+          : selection;
+    }
+    if (playlistName == null || !mounted) return;
+    final files = playlists[playlistName]!;
+    if (!files.contains(song['file'])) {
+      files.add(song['file']!);
+      await _savePlaylists();
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Added to $playlistName')),
+        );
+      }
+    }
+  }
+
+  Future<void> _scanStorage() async {
+    try {
+      await audioHandler.loadAndScanStorageSongs();
+    } on PlatformException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not scan device audio: ${error.message ?? error.code}')),
+        );
+      }
+    } on StateError catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.message)),
+        );
+      }
+    }
   }
 
   Future<void> findSongsInStorageManually() async {
@@ -430,7 +583,10 @@ class _MusicPlayerAppState extends State<MusicPlayerApp> {
           }
         }
         await audioHandler.saveLocalSongs();
-        setState(() => selectedCategory = 'Saved Local Songs');
+        setState(() {
+          selectedCategory = 'Saved Local Songs';
+          selectedPlaylistName = null;
+        });
         await audioHandler.playIndex(audioHandler.songs.length - 1);
       }
     } catch (e) {
@@ -445,12 +601,20 @@ class _MusicPlayerAppState extends State<MusicPlayerApp> {
   @override
   Widget build(BuildContext context) {
     final allSongs = audioHandler.songs;
-    final displayedSongs = selectedCategory == 'Saved Local Songs'
-        ? allSongs.where((s) => s['source'] == 'device').toList()
-        : allSongs;
+    final displayedSongs = switch (selectedCategory) {
+      PlayMusicAudioHandler.albumName =>
+        allSongs.where((song) => song['source'] == 'asset').toList(),
+      'Saved Local Songs' =>
+        allSongs.where((song) => song['source'] == 'device').toList(),
+      'Playlists' when selectedPlaylistName != null =>
+        allSongs.where((song) => playlists[selectedPlaylistName]!.contains(song['file'])).toList(),
+      'Playlists' => <Map<String, String>>[],
+      _ => allSongs,
+    };
     final currentSong = allSongs[audioHandler.currentIndex];
     final isPlaying = audioHandler.playbackState.value.playing;
     final hasImage = currentSong['image'] != null && currentSong['image']!.isNotEmpty;
+    final pageTitle = selectedPlaylistName ?? selectedCategory;
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -485,7 +649,37 @@ class _MusicPlayerAppState extends State<MusicPlayerApp> {
               title: const Text('Music Library', style: TextStyle(fontWeight: FontWeight.bold)),
               selected: selectedCategory == 'Music Library',
               onTap: () {
-                setState(() => selectedCategory = 'Music Library');
+                setState(() {
+                  selectedCategory = 'Music Library';
+                  selectedPlaylistName = null;
+                });
+                Navigator.pop(context);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.album_rounded, color: Color(0xFFFF8008)),
+              title: const Text(
+                PlayMusicAudioHandler.albumName,
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              selected: selectedCategory == PlayMusicAudioHandler.albumName,
+              onTap: () {
+                setState(() {
+                  selectedCategory = PlayMusicAudioHandler.albumName;
+                  selectedPlaylistName = null;
+                });
+                Navigator.pop(context);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.queue_music_rounded, color: Color(0xFFFF5E62)),
+              title: const Text('Playlists', style: TextStyle(fontWeight: FontWeight.bold)),
+              selected: selectedCategory == 'Playlists',
+              onTap: () {
+                setState(() {
+                  selectedCategory = 'Playlists';
+                  selectedPlaylistName = null;
+                });
                 Navigator.pop(context);
               },
             ),
@@ -495,7 +689,10 @@ class _MusicPlayerAppState extends State<MusicPlayerApp> {
               subtitle: const Text('Your saved phone/tablet songs'),
               selected: selectedCategory == 'Saved Local Songs',
               onTap: () {
-                setState(() => selectedCategory = 'Saved Local Songs');
+                setState(() {
+                  selectedCategory = 'Saved Local Songs';
+                  selectedPlaylistName = null;
+                });
                 Navigator.pop(context);
               },
             ),
@@ -540,13 +737,33 @@ class _MusicPlayerAppState extends State<MusicPlayerApp> {
                           ),
                         ),
                         const SizedBox(width: 4),
-                        Text(selectedCategory,
-                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                        Flexible(
+                          child: Text(
+                            pageTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                          ),
+                        ),
                         const Spacer(),
+                        IconButton(
+                          icon: const Icon(Icons.queue_music_rounded, color: Color(0xFFFF5E62)),
+                          tooltip: 'Playlists',
+                          onPressed: () => setState(() {
+                            selectedCategory = 'Playlists';
+                            selectedPlaylistName = null;
+                          }),
+                        ),
+                        if (selectedCategory == 'Playlists')
+                          IconButton(
+                            icon: const Icon(Icons.add_rounded, color: Color(0xFFFF5E62)),
+                            tooltip: 'Create playlist',
+                            onPressed: _showCreatePlaylistDialog,
+                          ),
                         IconButton(
                           icon: const Icon(Icons.refresh_rounded, color: Color(0xFFFF7A00)),
                           tooltip: 'Rescan storage for songs',
-                          onPressed: () => audioHandler.loadAndScanStorageSongs(),
+                          onPressed: _scanStorage,
                         ),
                       ],
                     ),
@@ -662,91 +879,190 @@ class _MusicPlayerAppState extends State<MusicPlayerApp> {
                     ),
                   ),
                   Expanded(
-                    child: displayedSongs.isEmpty
-                        ? const Center(
-                            child: Text('No saved local songs found yet.\nOpen the menu -> Find Songs In Storage!',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: Colors.black54)),
-                          )
-                        : ListView.builder(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            itemCount: displayedSongs.length,
-                            itemBuilder: (context, index) {
-                              final song = displayedSongs[index];
-                              final realIndex = allSongs.indexOf(song);
-                              final isSelected = realIndex == audioHandler.currentIndex;
-                              final songHasImg =
-                                  song['image'] != null && song['image']!.isNotEmpty;
-
-                              return Card(
-                                color: isSelected
-                                    ? const Color(0xFFFF7A00).withValues(alpha: 0.15)
-                                    : Colors.white.withValues(alpha: 0.85),
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14)),
-                                child: ListTile(
-                                  dense: true,
-                                  leading: songHasImg
-                                      ? ClipRRect(
-                                          borderRadius: BorderRadius.circular(8),
-                                          child: Image.asset(
-                                            song['image']!,
-                                            width: 42,
-                                            height: 42,
-                                            fit: BoxFit.cover,
-                                            errorBuilder: (_, __, ___) =>
-                                                const Icon(Icons.music_note_rounded,
-                                                    color: Color(0xFFFF7A00)),
-                                          ),
-                                        )
-                                      : CircleAvatar(
-                                          radius: 20,
-                                          backgroundColor:
-                                              const Color(0xFFFF7A00).withValues(alpha: 0.14),
-                                          child: Icon(
-                                            isSelected && isPlaying
-                                                ? Icons.equalizer_rounded
-                                                : Icons.music_note_rounded,
-                                            color: const Color(0xFFFF7A00),
-                                            size: 20,
-                                          ),
-                                        ),
-                                  title: Text(song['title']!,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontWeight: FontWeight.bold)),
-                                  subtitle: Text('${song['artist']} • ${song['genre']}'),
-                                  trailing: song['source'] == 'device'
-                                      ? PopupMenuButton<String>(
-                                          icon: const Icon(Icons.more_vert_rounded,
-                                              color: Colors.black54),
-                                          onSelected: (value) async {
-                                            if (value == 'remove') {
-                                              await audioHandler.removeLocalSong(song['file']!);
-                                            }
-                                          },
-                                          itemBuilder: (context) => [
-                                            const PopupMenuItem(
-                                              value: 'remove',
-                                              child: Row(
-                                                children: [
-                                                  Icon(Icons.delete_outline_rounded,
-                                                      color: Colors.red, size: 20),
-                                                  SizedBox(width: 8),
-                                                  Text('Remove from library',
-                                                      style: TextStyle(color: Colors.red)),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        )
-                                      : null,
-                                  onTap: () => audioHandler.playIndex(realIndex),
+                    child: ListView(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      children: [
+                        if (selectedCategory == 'Music Library')
+                          Card(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: ListTile(
+                              contentPadding: const EdgeInsets.all(10),
+                              leading: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Image.asset(
+                                  PlayMusicAudioHandler.albumArt,
+                                  width: 54,
+                                  height: 54,
+                                  fit: BoxFit.cover,
                                 ),
-                              );
-                            },
+                              ),
+                              title: const Text(
+                                PlayMusicAudioHandler.albumName,
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                              subtitle: Text(
+                                '${audioHandler.builtInSongs.length} Dhurandhar songs',
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () => setState(() {
+                                selectedCategory = PlayMusicAudioHandler.albumName;
+                                selectedPlaylistName = null;
+                              }),
+                            ),
                           ),
+                        if (selectedCategory == 'Playlists' &&
+                            selectedPlaylistName != null)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.arrow_back_rounded),
+                            title: const Text('All playlists'),
+                            onTap: () => setState(() => selectedPlaylistName = null),
+                          ),
+                        if (selectedCategory == 'Playlists' &&
+                            selectedPlaylistName == null &&
+                            playlists.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text(
+                              'No playlists yet. Tap + to create one.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.black54),
+                            ),
+                          ),
+                        if (selectedCategory == 'Playlists' &&
+                            selectedPlaylistName == null)
+                          ...playlists.entries.map(
+                            (entry) => Card(
+                              color: Colors.white.withValues(alpha: 0.88),
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: ListTile(
+                                leading: const Icon(
+                                  Icons.queue_music_rounded,
+                                  color: Color(0xFFFF5E62),
+                                ),
+                                title: Text(
+                                  entry.key,
+                                  style: const TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                                subtitle: Text('${entry.value.length} songs'),
+                                trailing: const Icon(Icons.chevron_right_rounded),
+                                onTap: () => setState(() {
+                                  selectedPlaylistName = entry.key;
+                                }),
+                              ),
+                            ),
+                          ),
+                        if (displayedSongs.isEmpty &&
+                            (selectedCategory != 'Playlists' ||
+                                selectedPlaylistName != null))
+                          Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              selectedCategory == 'Saved Local Songs'
+                                  ? 'No saved local songs found yet.\nOpen the menu -> Find Songs In Storage!'
+                                  : 'This playlist has no available songs yet.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.black54),
+                            ),
+                          ),
+                        ...displayedSongs.map((song) {
+                          final realIndex = allSongs.indexOf(song);
+                          final isSelected = realIndex == audioHandler.currentIndex;
+                          final songHasImg =
+                              song['image'] != null && song['image']!.isNotEmpty;
+
+                          return Card(
+                            color: isSelected
+                                ? const Color(0xFFFF7A00).withValues(alpha: 0.15)
+                                : Colors.white.withValues(alpha: 0.85),
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: ListTile(
+                              dense: true,
+                              leading: songHasImg
+                                  ? ClipRRect(
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: Image.asset(
+                                        song['image']!,
+                                        width: 42,
+                                        height: 42,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, __, ___) =>
+                                            const Icon(Icons.music_note_rounded,
+                                                color: Color(0xFFFF7A00)),
+                                      ),
+                                    )
+                                  : CircleAvatar(
+                                      radius: 20,
+                                      backgroundColor: const Color(0xFFFF7A00)
+                                          .withValues(alpha: 0.14),
+                                      child: Icon(
+                                        isSelected && isPlaying
+                                            ? Icons.equalizer_rounded
+                                            : Icons.music_note_rounded,
+                                        color: const Color(0xFFFF7A00),
+                                        size: 20,
+                                      ),
+                                    ),
+                              title: Text(
+                                song['title']!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                              subtitle: Text('${song['artist']} • ${song['genre']}'),
+                              trailing: PopupMenuButton<String>(
+                                icon: const Icon(Icons.more_vert_rounded,
+                                    color: Colors.black54),
+                                onSelected: (value) async {
+                                  if (value == 'playlist') {
+                                    await _addSongToPlaylist(song);
+                                  } else if (value == 'remove') {
+                                    await audioHandler.removeLocalSong(song['file']!);
+                                  }
+                                },
+                                itemBuilder: (context) => [
+                                  const PopupMenuItem(
+                                    value: 'playlist',
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.playlist_add_rounded,
+                                            color: Color(0xFFFF5E62), size: 20),
+                                        SizedBox(width: 8),
+                                        Text('Add to Playlist'),
+                                      ],
+                                    ),
+                                  ),
+                                  if (song['source'] == 'device')
+                                    const PopupMenuItem(
+                                      value: 'remove',
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.delete_outline_rounded,
+                                              color: Colors.red, size: 20),
+                                          SizedBox(width: 8),
+                                          Text('Remove from library',
+                                              style: TextStyle(color: Colors.red)),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              onTap: () => audioHandler.playIndex(realIndex),
+                            ),
+                          );
+                        }),
+                      ],
+                    ),
                   ),
                 ],
               ),
